@@ -921,10 +921,15 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request) {
 			item = again
 		}
 	}
-	// A series' or season's page waits a moment for the lengths TMDB
-	// gives its episodes whose addon gives none, which the episodes listed
-	// next show.
-	h.Library.AwaitEpisodeLengths(r.Context(), user, item)
+	// A series', season's or episode's page waits a moment for the
+	// lengths TMDB gives its episodes whose addon gives none, which the
+	// episodes listed next show. An episode read again shows its own,
+	// which apps show with the time it would end.
+	if h.Library.AwaitEpisodeLengths(r.Context(), user, item) && item.Kind == library.KindEpisode {
+		if again, err := h.Library.Item(r.Context(), user, item.ID); err == nil {
+			item = again
+		}
+	}
 	state, err := h.userState(r.Context(), user, []library.Item{item})
 	if err != nil {
 		h.internalError(w, r, err)
