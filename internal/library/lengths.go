@@ -157,29 +157,38 @@ func (s *Service) episodeLengthsOf(ctx context.Context, series string, episodes 
 }
 
 // AwaitEpisodeLengths has the lengths of a series' episodes read on TMDB
-// as a page of the series, or one of its seasons (item), opens for user,
-// when some of its aired episodes have none and the lengths kept, if any,
-// are old, waiting s.creditsWait at most, as for a title's credits (see
-// AwaitTitleCredits): the episodes listed next show them.
-func (s *Service) AwaitEpisodeLengths(ctx context.Context, user accounts.User, item Item) {
+// as a page of the series, one of its seasons or one of its episodes
+// (item) opens for user, when some of its aired episodes have none and
+// the lengths kept, if any, are old, waiting s.creditsWait at most, as
+// for a title's credits (see AwaitTitleCredits): the episodes listed next
+// show them. An episode's page opens on its own, from Next Up or Continue
+// Watching, often before its series' does, and shows its length and when
+// it would end once it has one. It reports whether TMDB was asked, when
+// an episode without a length read again may now have one.
+func (s *Service) AwaitEpisodeLengths(ctx context.Context, user accounts.User, item Item) bool {
 	if !s.lookups.Enabled() {
-		return
+		return false
 	}
 	seriesID := item.ID
 	switch item.Kind {
 	case KindSeries:
 	case KindSeason:
 		seriesID = item.SeriesID
+	case KindEpisode:
+		if item.Runtime > 0 {
+			return false
+		}
+		seriesID = item.SeriesID
 	default:
-		return
+		return false
 	}
 	v, err := s.view(ctx, user)
 	if err != nil {
-		return
+		return false
 	}
 	_, _, meta, err := s.series(ctx, v, seriesID)
 	if err != nil {
-		return
+		return false
 	}
 	now := s.now()
 	places := make([]episodePlace, 0, len(meta.Videos))
@@ -189,17 +198,18 @@ func (s *Service) AwaitEpisodeLengths(ctx context.Context, user accounts.User, i
 		missing = missing || released(video, now) && parseRuntime(string(video.Runtime)) == 0
 	}
 	if !missing {
-		return
+		return false
 	}
 	kept, err := s.keptEpisodeLengths(ctx, meta.ID)
 	if err != nil || kept != nil && now.Sub(kept.asked) < episodeLengthsFresh {
-		return
+		return false
 	}
 	lookup := tmdb.Lookup{Key: "episode lengths|" + meta.ID, Run: func(ctx context.Context) error {
 		return s.lookUpEpisodeLengths(ctx, seriesID, places)
 	}}
 	s.lookups.Add([]tmdb.Lookup{lookup}, true)
 	s.lookups.Wait(ctx, []string{lookup.Key}, s.creditsWait)
+	return true
 }
 
 // lookUpEpisodeLengths reads on TMDB the lengths of the episodes of the
